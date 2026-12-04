@@ -24,6 +24,27 @@ function cleanImageCache() {
     }
 }
 
+// Last set whose rank icons and items are on op.gg, used when the current set has none yet
+const FALLBACK_ASSET_SET = 18;
+
+// Try each URL in order and return the first image that loads, else a placeholder
+async function loadFirstImage(urls, fallbackColor = '#333') {
+    const unique = [...new Set(urls)];
+    for (let i = 0; i < unique.length - 1; i++) {
+        const cached = imageCache.get(unique[i]);
+        if (cached && Date.now() - cached.timestamp < CACHE_TTL) return cached.image;
+        try {
+            const image = await loadImage(unique[i]);
+            imageCache.set(unique[i], {image, timestamp: Date.now()});
+            cleanImageCache();
+            return image;
+        } catch {
+            logger.debug(`Image not found, trying fallback: ${unique[i]}`);
+        }
+    }
+    return loadImageWithCache(unique[unique.length - 1], fallbackColor);
+}
+
 async function loadImageWithCache(url, fallbackColor = '#333') {
     try {
         // Check cache first
@@ -237,9 +258,9 @@ async function drawPlayerHeader(ctx, user, rank, lpChange, placement, offsetY, m
             // Rank icon
             const tierLower = safeRank.tier.toLowerCase();
             const tierCaps = tierLower.charAt(0).toUpperCase() + tierLower.slice(1);
-            const rankIconUrl = `https://c-tft-api.op.gg/img/set/${set}/tft-regalia/TFT_Regalia_${tierCaps}.png`;
-
-            const icon = await loadImageWithCache(rankIconUrl, '#1a1a1a');
+            const icon = await loadFirstImage([set, FALLBACK_ASSET_SET].map(
+                (s) => `https://c-tft-api.op.gg/img/set/${s}/tft-regalia/TFT_Regalia_${tierCaps}.png`
+            ), '#1a1a1a');
 
             ctx.drawImage(icon, 30, offsetY - 40, 90, 90);
         }
@@ -340,6 +361,11 @@ async function drawComp(ctx, units, champSize, padding, cols, offsetY, set) {
             if (champId === '18_crimsonraptor')
                 champId = '18_raptor';
             let champUrl = `https://c-tft-api.op.gg/img/set/${set}/tft-champion/tiles/tft${champId}.tft_set${set}.jpg`;
+            if (set >= 19) {
+                // Set 19+: tiles/<name>.jpg, e.g. TFT19_Thresh -> thresh.jpg
+                const name = unit.character_id.toLowerCase().replace(/^tft\d+_/, '');
+                champUrl = `https://c-tft-api.op.gg/img/set/${set}/tft-champion/tiles/${name}.jpg`;
+            }
             if (champId === 'tft17_pve_elderdragon')
                 champUrl = 'https://c-tft-api.op.gg/img/set/17/tft-champion/skills/TFT17_PVE_ElderDragon.png';
             if (champId === 'tft17_diana')
@@ -361,9 +387,10 @@ async function drawComp(ctx, units, champSize, padding, cols, offsetY, set) {
                 const itemPromises = unit.itemNames.slice(0, 3).map(async (item, j) => {
                     if (!item) return;
 
-                    const itemUrl = `https://c-tft-api.op.gg/img/set/${set}/tft-item/${item}.png`;
                     try {
-                        const itemImg = await loadImageWithCache(itemUrl, '#444');
+                        const itemImg = await loadFirstImage([set, FALLBACK_ASSET_SET].map(
+                            (s) => `https://c-tft-api.op.gg/img/set/${s}/tft-item/${item}.png`
+                        ), '#444');
                         ctx.drawImage(itemImg, x + j * 20, y + champSize, 20, 20);
                     } catch (itemErr) {
                         logger.debug(`Failed to load item: ${item}`);
