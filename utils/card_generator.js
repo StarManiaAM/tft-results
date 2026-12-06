@@ -104,12 +104,17 @@ function roundRect(ctx, x, y, w, h, r) {
 const FALLBACK_ASSET_SET = 18;
 
 // Set 19+ units whose op.gg tile name is not the plain lowercase name
+// Keyed by full id (da_akali_truedamage19) or by cleaned name (baronnashor)
 const OPGG_CHAMP_NAMES = {
-    da_akalikda19: 'akali-kda',
     da_akali_truedamage19: 'akali-true-damage',
-    da_drmundo19: 'dr-mundo',
-    da_twistedfate19: 'twisted-fate',
-    da_nunu19: 'nunu-willump'
+    akalikda: 'akali-kda',
+    baronnashor: 'baron-nashor',
+    drmundo: 'dr-mundo',
+    twistedfate: 'twisted-fate',
+    nunu: 'nunu-willump',
+    leesin: 'lee-sin',
+    missfortune: 'miss-fortune',
+    renataglasc: 'renata-glasc'
 };
 
 // Try each URL in order and return the first image that loads, else a placeholder
@@ -484,11 +489,12 @@ async function drawComp(ctx, units, champSize, padding, cols, offsetY, set) {
             // DA_Seraphine19_Indie -> seraphine, special names in OPGG_CHAMP_NAMES.
             if (set >= 19) {
                 const rawId = unit.character_id.toLowerCase().replace(/^tft\d+_/, '');
-                const baseName = OPGG_CHAMP_NAMES[rawId] ?? rawId
+                const cleaned = rawId
                     .replace(/^da_/, '')
                     .split('_')
                     .find((part) => !/^\d+$/.test(part))
                     ?.replace(/\d+$/, '');
+                const baseName = OPGG_CHAMP_NAMES[rawId] ?? OPGG_CHAMP_NAMES[cleaned] ?? cleaned;
                 champUrl = `https://c-tft-api.op.gg/img/set/${set}/tft-champion/tiles/${baseName}.jpg`;
             }
             if (champId === 'tft17_pve_elderdragon')
