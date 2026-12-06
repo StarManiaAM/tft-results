@@ -63,6 +63,33 @@ function formatDuration(seconds) {
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+// Grey hexagon with a dash, in place of a rank emblem
+function drawUnrankedBadge(ctx, cx, cy, r) {
+    const hexagon = (radius) => {
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            const a = Math.PI / 6 + i * Math.PI / 3;
+            ctx.lineTo(cx + radius * Math.cos(a), cy + radius * Math.sin(a));
+        }
+        ctx.closePath();
+    };
+
+    hexagon(r);
+    ctx.fillStyle = "#1f1f1f";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#6b6b6b";
+    ctx.stroke();
+
+    hexagon(r - 7);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#3d3d3d";
+    ctx.stroke();
+
+    ctx.fillStyle = "#8a8a8a";
+    ctx.fillRect(cx - 11, cy - 2, 22, 4);
+}
+
 function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -319,20 +346,28 @@ async function drawPlayerHeader(ctx, user, rank, lpChange, placement, offsetY, m
             ctx.font = "20px Arial";
             ctx.fillStyle = "#ccc";
 
+            const unranked = safeRank.tier === "UNRANKED";
+
             ctx.fillText(
-                `${safeRank.tier} ${safeRank.division} ${safeRank.lp} LP${lpChange || ""}`,
+                unranked
+                    ? "Unranked"
+                    : `${safeRank.tier} ${safeRank.division} ${safeRank.lp} LP${lpChange || ""}`,
                 140,
                 offsetY + 30
             );
 
-            // Rank icon
-            const tierLower = safeRank.tier.toLowerCase();
-            const tierCaps = tierLower.charAt(0).toUpperCase() + tierLower.slice(1);
-            const icon = await loadFirstImage([set, FALLBACK_ASSET_SET].map(
-                (s) => `https://c-tft-api.op.gg/img/set/${s}/tft-regalia/TFT_Regalia_${tierCaps}.png`
-            ), '#1a1a1a');
+            // Rank icon (op.gg has none for unranked: draw a badge instead)
+            if (unranked) {
+                drawUnrankedBadge(ctx, 75, offsetY + 5, 34);
+            } else {
+                const tierLower = safeRank.tier.toLowerCase();
+                const tierCaps = tierLower.charAt(0).toUpperCase() + tierLower.slice(1);
+                const icon = await loadFirstImage([set, FALLBACK_ASSET_SET].map(
+                    (s) => `https://c-tft-api.op.gg/img/set/${s}/tft-regalia/TFT_Regalia_${tierCaps}.png`
+                ), '#1a1a1a');
 
-            ctx.drawImage(icon, 30, offsetY - 40, 90, 90);
+                ctx.drawImage(icon, 30, offsetY - 40, 90, 90);
+            }
         }
 
         // --- AFFICHAGE PLACEMENT ET COÛT EN GOLD ---
