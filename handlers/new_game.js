@@ -1,6 +1,6 @@
 import logger from "../utils/logger.js";
 import {
-    getLastMatch,
+    getRecentMatches,
     getMatchInfo,
     getRank,
     RiotApiError,
@@ -21,6 +21,9 @@ let isShuttingDown = false;
 // Track processed matches across loop iterations to prevent duplicates
 const globalProcessedMatches = new Map(); // matchId -> { puuid, game_info, timestamp }
 const MATCH_CACHE_TTL = 900000; // 15 minutes
+
+// How many recent matches to check for games missed since the last post
+const CATCH_UP_MAX_MATCHES = 10;
 
 function cleanupMatchCache() {
     const now = Date.now();
@@ -222,9 +225,9 @@ async function startRiotHandler(client, channelId) {
             return "skipped";
         }
 
-        let last_match;
+        let recent;
         try {
-            last_match = await getLastMatch(user.puuid, user.region);
+            recent = await getRecentMatches(user.puuid, user.region, CATCH_UP_MAX_MATCHES);
         } catch (error) {
             if (error instanceof RiotApiError) {
                 if (error.statusCode === 400) {
@@ -240,16 +243,42 @@ async function startRiotHandler(client, channelId) {
             throw error; // Re-throw other errors
         }
 
-        if (!last_match) {
+        if (!recent.length) {
             logger.debug(`No matches found for ${user.username}#${user.tag}`);
             return "skipped";
         }
 
-        if (last_match === user.last_match) {
+        // Every match newer than the stored one, oldest first. If the stored match is not in the
+        // recent list (new user, or too far behind), post only the latest instead of flooding the channel.
+        const storedIndex = recent.indexOf(user.last_match);
+        const missing = storedIndex === -1
+            ? [recent[0]]
+            : recent.slice(0, storedIndex).reverse();
+
+        if (!missing.length) {
             logger.debug(`No new matches for ${user.username}#${user.tag}`);
             return "skipped";
         }
 
+        if (missing.length > 1) {
+            logger.info(`Catching up ${missing.length} matches for ${user.username}#${user.tag}`, {
+                matches: missing,
+            });
+        }
+
+        let result = "skipped";
+        for (const [i, matchId] of missing.entries()) {
+            // A Double Up card marks the user as processed; clear it so their next missed game still posts
+            processedPartners.delete(user.puuid);
+            // Riot only gives the current rank, so only the newest game gets the LP change
+            const isNewest = i === missing.length - 1;
+            if (await processMatch(user, matchId, channel, processedPartners, !isNewest) === "processed")
+                result = "processed";
+        }
+        return result;
+    }
+
+    async function processMatch(user, last_match, channel, processedPartners, skipLp) {
         // Check global cache to prevent duplicate processing
         const cached_data = globalProcessedMatches.get(last_match);
         if (cached_data && cached_data.puuid === user.puuid) {
@@ -331,10 +360,11 @@ async function startRiotHandler(client, channelId) {
                     last_match,
                     channel,
                     processedPartners,
-                    set
+                    set,
+                    skipLp
                 );
             } else if (queueId === 1100) {
-                await processSoloMatch(user, data, last_match, channel, set);
+                await processSoloMatch(user, data, last_match, channel, set, skipLp);
             } else if (queueId === 1090) {
                 await processOtherMatch(user, data, last_match, channel, set);
             }
@@ -355,7 +385,7 @@ async function startRiotHandler(client, channelId) {
         }
     }
 
-    async function processSoloMatch(user, data, last_match, channel, set) {
+    async function processSoloMatch(user, data, last_match, channel, set, skipLp = false) {
         try {
             const platform = user.plateform;
             let rankInfo;
@@ -379,10 +409,9 @@ async function startRiotHandler(client, channelId) {
                 }
             }
 
-            const { newRank, deltas } = await update_rank_with_delta(
-                user.puuid,
-                rankInfo
-            );
+            const { newRank, deltas } = skipLp
+                ? { newRank: rankInfo, deltas: {} }
+                : await update_rank_with_delta(user.puuid, rankInfo);
             const current = newRank.solo || {
                 tier: "UNRANKED",
                 division: "",
@@ -452,7 +481,8 @@ async function startRiotHandler(client, channelId) {
         last_match,
         channel,
         processedPartners,
-        set
+        set,
+        skipLp = false
     ) {
         try {
             // Calculate double-up placement
@@ -468,7 +498,7 @@ async function startRiotHandler(client, channelId) {
 
             if (!teammate) {
                 logger.warn(`Teammate not found for ${user.username}`, {
-                    partnerId,
+                    partnerId: data.partner_group_id,
                     matchId: last_match,
                 });
             }
@@ -497,10 +527,9 @@ async function startRiotHandler(client, channelId) {
                 }
             }
 
-            const { newRank, deltas } = await update_rank_with_delta(
-                user.puuid,
-                rankInfo
-            );
+            const { newRank, deltas } = skipLp
+                ? { newRank: rankInfo, deltas: {} }
+                : await update_rank_with_delta(user.puuid, rankInfo);
             const current = newRank.doubleup || {
                 tier: "UNRANKED",
                 division: "",
@@ -540,14 +569,13 @@ async function startRiotHandler(client, channelId) {
                             }
                         }
 
-                        const tres = await update_rank_with_delta(
-                            teammateDb.puuid,
-                            tRankInfo
-                        );
+                        const tres = skipLp
+                            ? { newRank: tRankInfo, deltas: {} }
+                            : await update_rank_with_delta(teammateDb.puuid, tRankInfo);
 
                         teammateData = {
                             username: `${teammate.riotIdGameName}`,
-                            data: { units: teammate.units },
+                            data: teammate,
                             rank: tres.newRank?.doubleup || {
                                 tier: "UNRANKED",
                                 division: "",
@@ -581,7 +609,7 @@ async function startRiotHandler(client, channelId) {
                     // Teammate exists but not tracked
                     teammateData = {
                         username: `${teammate.riotIdGameName}#${teammate.riotIdTagline}`,
-                        data: { units: teammate.units },
+                        data: teammate,
                         rank: {
                             tier: rankInfo.doubleup?.tier || "UNRANKED",
                             division: rankInfo.doubleup?.division || "",

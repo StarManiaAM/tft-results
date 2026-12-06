@@ -117,15 +117,21 @@ export async function getPUUID(region, name, tag) {
 }
 
 export async function getLastMatch(puuid, region) {
+    const ids = await getRecentMatches(puuid, region, 1);
+    return ids.length > 0 ? ids[0] : null;
+}
+
+// Most recent match IDs, newest first
+export async function getRecentMatches(puuid, region, count = 10) {
     if (!puuid || !region) throw new Error('Missing required parameters: puuid or region');
 
     try {
-        const url = `https://${region}.api.riotgames.com/tft/match/v1/matches/by-puuid/${puuid}/ids?start=0&count=1`
+        const url = `https://${region}.api.riotgames.com/tft/match/v1/matches/by-puuid/${puuid}/ids?start=0&count=${count}`
         const data = await safeGet(url);
         if (!Array.isArray(data)) {
             throw new RiotApiError('Invalid response: expected array', 0, url, null);
         }
-        return data.length > 0 ? data[0] : null;
+        return data;
     } catch (error) {
         if (error instanceof RiotApiError) {
             logger.error(`[API Error] Could not get last match for ${puuid}: ${error.message} (${error.statusCode})`);
